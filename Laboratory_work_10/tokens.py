@@ -11,3 +11,4 @@ class Token:
     # номер столбца (с 1)
     def __repr__(self) -> str:
         return f"{self.type}({self.value!r}) [{self.line}:{self.col}]"
+#все сделано до конца

@@ -1,16 +1,18 @@
+from tokens import Token
 KEYWORDS = {"если", "иначе", "пока", "возврат", "функция",
-            "истина", "ложь", "программа", "целое", "счет", "печать", "конец"}
+            "истина", "ложь", "программа", "конец"}
 SINGLE = set("+-*/%=<>!(){}[],;.:")
-DOUBLE = {"==", "!=", "<=", ">=", "+=", "-=", "&&", "||", "++"}
-
+DOUBLE = {"==", "!=", "<=", ">=", "+=", "-=", "&&", "||", "++", ">>", "<<"}
+THREE = {">>>"}
 class Lexer:
     def __init__(self, source: str):
-        self.src = source #текс
-        self.pos = 0  # индекс текущего символа
+        self.src = source
+        self.pos = 0
+        # индекс текущего символа
         self.line = 1
-        self.col = 1 #столбец
+        self.col = 1
 
-    def advance(self) -> str: #возвращает текущий символ и сдвигает позицию на 1 шаг
+    def advance(self) -> str:
         ch = self.src[self.pos]
         self.pos += 1
         if ch == "\n":
@@ -20,24 +22,15 @@ class Lexer:
             self.col += 1
         return ch
 
-    def peek(self, offset: int = 0) -> str: #функция просмотра символа вперед
+    def peek(self, offset: int = 0) -> str:
         i = self.pos + offset
         return self.src[i] if i < len(self.src) else ""
-
-    def read_operator(self) -> Token:
-        line, col = self.line, self.col
-        one = self.advance()
-        two = one + self.peek()
-        if two in DOUBLE:# сначала пробуем двухсимвольный оператор
-            self.advance()
-            return Token("OP", two, line, col)
-        return Token("OP", one, line, col)
 
     def tokenize(self) -> list[Token]:
         tokens = []
         while self.pos < len(self.src):
             ch = self.peek()
-            if ch.isspace(): #если символ пробел
+            if ch.isspace():
                 self.advance()
             elif ch == "/" and self.peek(1) == "/":
                 self.skip_line_comment()
@@ -57,48 +50,175 @@ class Lexer:
         tokens.append(Token("EOF", "", self.line, self.col))
         return tokens
 
+    def read_operator(self) -> Token:
+        line, col = self.line, self.col
+        one = self.advance()
+        two = one + self.peek()
+        three = two + self.peek(1)
+        if three in THREE:
+            self.advance()
+            self.advance()
+            return Token("OP", three, line, col)
+        if two in DOUBLE:
+            self.advance()
+            return Token("OP", two, line, col)
+        return Token("OP", one, line, col)
 
-
-
-
-
-
-KEY_WORDS = ["программа", "целое", "счет", "пока", "если", "печать", "иначе", "конец"]
-SINGLE = [":", "(", ")", "{", "}", "=", "%", ";", "<"]
-DOUBLE = ["==", "+="]
-
-class lexer:
-    def __init__(self, text):
-        self.text = text
-        self.cur_symbol = 0 #текущая позиция
-        self.cur_string = 1
-        self.cur_column = 1
-
-    def ch_symbol(self):
-        char = self.text[self.cur_symbol]
-        self.is_new_string(char)
-        if self.cur_symbol == len(self.text)
-            return char
-        return char
-
-    def new_string(self, char):
-        if char == "\n":
-            self.cur_string += 1
-            self.cur_column = 1
+    def read_number(self) -> Token:
+        line, col, start = self.line, self.col, self.pos
+        if self.peek() == "0" and self.peek(1) in "xXbB":
+            prefix = self.advance() + self.advance()
+            digits = "0123456789abcdefABCDEF" \
+                if prefix.lower() == "0x" else "01"
+            if self.peek() not in digits:
+                raise LexError(f"ожидаются цифры после {prefix!r}", line, col)
+            while self.peek() in digits:
+                self.advance()
         else:
-            self.cur_column += 1
-        self.cur_symbol += 1
+            while self.peek().isdigit():
+                self.advance()
+            if self.peek() == "." and self.peek(1).isdigit():
+                self.advance()
+                while self.peek().isdigit():
+                    self.advance()
+            if self.peek() in "eE":
+                self.advance()
+                if self.peek() in "+-":
+                    self.advance()
+                if not self.peek().isdigit():
+                    raise LexError("ожидаются цифры в экспоненте",
+                                    self.line, self.col)
+                while self.peek().isdigit():
+                    self.advance()
+        lexeme = self.src[start:self.pos]
+        kind = "FLOAT" if any(c in ".eE" for c in lexeme) else "INT"
+        return Token(kind, lexeme, line, col)
 
-    def print_cur_statsu(self, char):
-        print(char, )
+    def read_identifier(self) -> Token:
+        line, col, start = self.line, self.col, self.pos
+        while self.peek().isalnum() or self.peek() == "_":
+            self.advance()
+        lexeme = self.src[start:self.pos]
+        kind = "KW" if lexeme in KEYWORDS else "ID"
+        return Token(kind, lexeme, line, col)
+
+
+
+    def read_string(self) -> Token:
+        line, col = self.line, self.col
+        self.advance()
+        parts = []
+        escapes = {"n": "\n", "t": "\t", '"': '"', "\\": "\\"}
+        while True:
+            ch = self.peek()
+            if ch == "":
+                raise LexError("строка не закрыта до конца файла", line, col)
+            if ch == "\n":
+                raise LexError("перевод строки внутри литерала",
+                               self.line, self.col)
+            if ch == '"':
+                self.advance()
+                return Token("STR", "".join(parts), line, col)
+            if ch == "\\":
+                self.advance()
+                esc = self.peek()
+                if esc not in escapes:
+                    raise LexError(f"неизвестная escape-последовательность \\{esc}",
+                                    self.line, self.col)
+                parts.append(escapes[esc])
+                self.advance()
+            else:
+                parts.append(self.advance())
+
+    def skip_line_comment(self):
+        while self.peek() not in ("", "\n"):
+            self.advance()
+
+    def skip_block_comment(self):
+        line, col = self.line, self.col
+        self.advance(); self.advance()
+        # символы /*
+        while self.peek() != "":
+            if self.peek() == "*" and self.peek(1) == "/":
+                self.advance(); self.advance()
+                return
+            self.advance()
+        raise LexError("незакрытый блочный комментарий", line, col)
+
+
+
+class LexError(Exception):
+    def __init__(self, msg, line, col):
+        super().__init__(msg)
+        self.msg = msg
+        self.line = line
+        self.col = col
+
+    def where(self):
+        return f"[{self.line}:{self.col}]"
+
+    def __str__(self):
+        return f"LexError {self.where()}: {self.msg}"
+#все сделано до конца
 
 
 
 
 
-    # def ch_string(self):
-    #     self.cur_string += 1
-    #
-    # def ch_column(self):
-    #     self.cur_column += 1
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
 
