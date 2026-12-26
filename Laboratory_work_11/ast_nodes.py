@@ -1,8 +1,11 @@
+# ast_nodes.py — узлы абстрактного синтаксического дерева
+
 class Node:
     def __init__(self, kind=None, **attrs):
+        # Вид узла автоматически определяется по имени класса.
         self.kind = kind if kind is not None else self.__class__.__name__
-        for k, v in attrs.items():
-            setattr(self, k, v)
+        for key, value in attrs.items():
+            setattr(self, key, value)
 
 
 class Программа(Node): pass

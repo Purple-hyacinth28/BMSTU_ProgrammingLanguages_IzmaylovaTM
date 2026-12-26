@@ -1,12 +1,17 @@
-from ast_nodes import (Программа, Объявл, Присв, Если, Пока, Печать, Возврат,
-                       Блок, БинОп, УнОп, Число, Строка, Имя)
+# parser.py — синтаксический анализатор методом рекурсивного спуска
+from tokens import KW, ID, INT, FLOAT, STR, OP, SEP, EOF
+from lexer import tokenize, LexError
+from ast_nodes import (
+    Программа, Объявл, Присв, Если, Пока, Печать, Возврат,
+    Блок, БинОп, УнОп, Число, Строка, Имя
+)
 
 TYPES = {"целое", "цел", "вещ", "вещественное", "строка"}
-ASSIGN_OPS = ("=", "+=", "-=")
-CMP_OPS = ("==", "!=", "<", ">", "<=", ">=")
 
 
 class ParseError(Exception):
+    """Ошибка синтаксического анализа с координатами токена сбоя."""
+
     def __init__(self, msg, tok):
         super().__init__(msg)
         self.msg, self.tok = msg, tok
@@ -29,13 +34,13 @@ class Parser:
 
     def next(self):
         t = self.peek()
-        if t.type != "EOF":
+        if t.kind != EOF:
             self.pos += 1
         return t
 
     def match(self, kind, val=None):
         t = self.peek()
-        if t.type == kind and (val is None or t.value == val):
+        if t.kind == kind and (val is None or t.value == val):
             self.pos += 1
             return t
         return None
@@ -44,214 +49,226 @@ class Parser:
         t = self.match(kind, val)
         if t is None:
             want = val if val is not None else kind
-            raise ParseError(f"ожидалось {want}, получено {self.show(self.peek())}",
-                             self.peek())
+            raise ParseError(
+                f"ожидалось {want}, получено {self.peek().value!r}",
+                self.peek()
+            )
         return t
 
-    @staticmethod
-    def show(tok):
-        return "конец файла" if tok.type == "EOF" else repr(tok.value)
-
-    def is_op(self, val, k=0):
-        t = self.peek(k)
-        return t.type == "OP" and t.value == val
-
-    @staticmethod
-    def is_word(tok, val):
-        return tok.type in ("KW", "ID") and tok.value == val
+    # ---------- программа ----------
 
     def parse_program(self):
-        self.expect("KW", "программа")
-        name = None
-        if self.peek().type == "ID" and self.is_op("{", 1):
-            name = self.next().value
-            self.expect("OP", "{")
-            body = self.parse_statements()
-            self.expect("OP", "}")
-        else:
-            body = self.parse_statements()
+        self.expect(KW, "программа")
+        name = self.expect(ID)
+        self.expect(SEP, "{")
+        body = self.parse_statements()
+        self.expect(SEP, "}")
+
         t = self.peek()
-        if not self.is_word(t, "конец"):
-            raise ParseError(f"ожидалось 'конец', получено {self.show(t)}", t)
+        if not ((t.kind == KW or t.kind == ID) and t.value == "конец"):
+            raise ParseError("ожидалось 'конец'", t)
         self.pos += 1
-        t = self.peek()
-        if t.type != "EOF":
-            raise ParseError(f"после 'конец' ожидался конец файла, получено {self.show(t)}", t)
-        return Программа(name=name, body=body)
+
+        if self.peek().kind != EOF:
+            raise ParseError("лишние токены после 'конец'", self.peek())
+
+        return Программа(name=name.value, body=body)
 
     def parse_statements(self):
         out = []
         while True:
             t = self.peek()
-            if t.type == "EOF" or self.is_word(t, "конец"):
+            if t.kind == EOF:
                 break
-            if t.type == "OP" and t.value == "}":
+            if t.kind == SEP and t.value == "}":
                 break
             out.append(self.parse_statement())
         return out
 
+    # ---------- операторы ----------
+
     def parse_statement(self):
         t = self.peek()
-        if t.type == "KW":
-            if t.value == "если":
-                return self.parse_if()
-            if t.value == "пока":
-                return self.parse_while()
-            if t.value == "возврат":
-                return self.parse_return()
-        if t.type == "OP" and t.value == "{":
+
+        if t.kind == KW and t.value == "если":
+            return self.parse_if()
+        if t.kind == KW and t.value == "пока":
+            return self.parse_while()
+        if t.kind == KW and t.value == "печать":
+            return self.parse_print()
+        if t.kind == KW and t.value == "возврат":
+            return self.parse_return()
+        if t.kind == SEP and t.value == "{":
             return self.parse_block()
-        if t.type == "ID":
-            if t.value == "печать":
-                return self.parse_print()
-            if self.is_op(":", 1):
+
+        if t.kind == ID:
+            nxt = self.peek(1)
+            if nxt.kind == SEP and nxt.value == ":":
                 return self.parse_decl()
             return self.parse_assign()
-        raise ParseError(f"неожиданный токен {self.show(t)}", t)
+
+        raise ParseError(f"неожиданный токен {t.value!r}", t)
 
     def parse_block(self):
-        self.expect("OP", "{")
+        self.expect(SEP, "{")
         body = self.parse_statements()
-        self.expect("OP", "}")
+        self.expect(SEP, "}")
         return Блок(body=body)
 
     def parse_decl(self):
-        name = self.expect("ID")
-        self.expect("OP", ":")
+        name = self.expect(ID)
+        self.expect(SEP, ":")
         t = self.peek()
-        if t.type in ("ID", "KW") and t.value in TYPES:
+
+        if t.kind == KW and t.value in TYPES:
             self.pos += 1
             typ = t.value
         else:
-            raise ParseError(f"ожидался тип, получено {self.show(t)}", t)
+            raise ParseError("ожидался тип", t)
+
         init = None
-        if self.match("OP", "="):
+        if self.match(OP, "="):
             init = self.parse_expression()
-        self.expect("OP", ";")
+
+        self.expect(SEP, ";")
         return Объявл(name=name.value, typ=typ, init=init)
 
     def parse_assign(self):
-        name = self.expect("ID")
+        name = self.expect(ID)
         t = self.peek()
-        if t.type == "OP" and t.value in ASSIGN_OPS:
+
+        if t.kind == OP and t.value in ("=", "+=", "-="):
             self.pos += 1
             expr = self.parse_expression()
-            self.expect("OP", ";")
+            self.expect(SEP, ";")
             return Присв(name=name.value, op=t.value, expr=expr)
-        raise ParseError(f"ожидался оператор присваивания, получено {self.show(t)}", t)
+
+        raise ParseError(
+            f"ожидался оператор присваивания, получено {t.value!r}", t
+        )
 
     def parse_if(self):
-        self.next()
+        self.next()  # «если»
         cond = self.parse_expression()
-        self.expect("OP", "{")
+        self.expect(SEP, "{")
         then = self.parse_statements()
-        self.expect("OP", "}")
+        self.expect(SEP, "}")
+
         els = None
-        if self.match("KW", "иначе"):
-            self.expect("OP", "{")
+        if self.match(KW, "иначе"):
+            self.expect(SEP, "{")
             els = self.parse_statements()
-            self.expect("OP", "}")
+            self.expect(SEP, "}")
+
         return Если(cond=cond, then=then, els=els)
 
     def parse_while(self):
-        self.next()
+        self.next()  # «пока»
         cond = self.parse_expression()
-        self.expect("OP", "{")
+        self.expect(SEP, "{")
         body = self.parse_statements()
-        self.expect("OP", "}")
+        self.expect(SEP, "}")
         return Пока(cond=cond, body=body)
 
     def parse_print(self):
-        self.next()
+        self.match(KW, "печать")
         args = []
-        if self.is_op("("):
+
+        if self.peek().kind == OP and self.peek().value == "(":
             self.pos += 1
-            args.append(self.parse_expression())
-            while self.match("OP", ","):
+            if not (self.peek().kind == OP and self.peek().value == ")"):
                 args.append(self.parse_expression())
-            self.expect("OP", ")")
-        self.expect("OP", ";")
+                while self.match(SEP, ","):
+                    args.append(self.parse_expression())
+            self.expect(OP, ")")
+
+        self.expect(SEP, ";")
         return Печать(args=args)
 
     def parse_return(self):
-        self.next()
+        self.match(KW, "возврат")
         expr = None
-        if not self.is_op(";"):
+        if not (self.peek().kind == SEP and self.peek().value == ";"):
             expr = self.parse_expression()
-        self.expect("OP", ";")
+        self.expect(SEP, ";")
         return Возврат(expr=expr)
+
+    # ---------- выражения: уровни приоритетов ----------
 
     def parse_expression(self):
         return self.parse_or()
 
     def parse_or(self):
         node = self.parse_and()
-        while self.is_op("||"):
+        while self.peek().kind == OP and self.peek().value == "||":
             op = self.next().value
             node = БинОп(op=op, l=node, r=self.parse_and())
         return node
 
     def parse_and(self):
         node = self.parse_cmp()
-        while self.is_op("&&"):
+        while self.peek().kind == OP and self.peek().value == "&&":
             op = self.next().value
             node = БинОп(op=op, l=node, r=self.parse_cmp())
         return node
 
     def parse_cmp(self):
         node = self.parse_sum()
-        while self.peek().type == "OP" and self.peek().value in CMP_OPS:
+        while self.peek().kind == OP and self.peek().value in (
+            "==", "!=", "<", ">", "<=", ">="
+        ):
             op = self.next().value
             node = БинОп(op=op, l=node, r=self.parse_sum())
         return node
 
     def parse_sum(self):
         node = self.parse_term()
-        while self.peek().type == "OP" and self.peek().value in ("+", "-"):
+        while self.peek().kind == OP and self.peek().value in ("+", "-"):
             op = self.next().value
             node = БинОп(op=op, l=node, r=self.parse_term())
         return node
 
     def parse_term(self):
         node = self.parse_unary()
-        while self.peek().type == "OP" and self.peek().value in ("*", "/", "%"):
+        while self.peek().kind == OP and self.peek().value in ("*", "/", "%"):
             op = self.next().value
             node = БинОп(op=op, l=node, r=self.parse_unary())
         return node
 
     def parse_unary(self):
         t = self.peek()
-        if t.type == "OP" and t.value in ("!", "-", "+"):
+        if t.kind == OP and t.value in ("!", "-", "+"):
             self.pos += 1
             return УнОп(op=t.value, operand=self.parse_unary())
         return self.parse_primary()
 
-    @staticmethod
-    def int_value(text):
-        low = text.lower()
-        if low.startswith("0x"):
-            return int(low, 16)
-        if low.startswith("0b"):
-            return int(low, 2)
-        return int(text)
-
     def parse_primary(self):
         t = self.peek()
-        if t.type == "INT":
+
+        if t.kind == INT:
             self.pos += 1
-            return Число(value=self.int_value(t.value))
-        if t.type == "FLOAT":
+            return Число(value=int(t.value))
+        if t.kind == FLOAT:
             self.pos += 1
             return Число(value=float(t.value))
-        if t.type == "STR":
+        if t.kind == STR:
             self.pos += 1
             return Строка(value=t.value)
-        if t.type == "ID":
+        if t.kind == ID:
             self.pos += 1
             return Имя(name=t.value)
-        if t.type == "OP" and t.value == "(":
+        if t.kind == OP and t.value == "(":
             self.pos += 1
             node = self.parse_expression()
-            self.expect("OP", ")")
+            self.expect(OP, ")")
             return node
-        raise ParseError(f"неожиданный токен {self.show(t)}", t)
+
+        raise ParseError(f"неожиданный токен {t.value!r}", t)
+
+
+def run(src):
+    """Вернуть (AST, None) при успехе или (None, ошибка) при неудаче."""
+    try:
+        return Parser(tokenize(src)).parse_program(), None
+    except (LexError, ParseError) as error:
+        return None, error

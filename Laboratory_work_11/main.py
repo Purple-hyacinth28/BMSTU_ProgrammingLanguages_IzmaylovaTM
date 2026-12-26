@@ -1,87 +1,86 @@
-import sys
-from lexer import Lexer, LexError
-from parser import Parser, ParseError
+# main.py — запуск разбора и печать дерева
+
+import argparse
+from pathlib import Path
+from parser import run
 
 
 def dump(node, indent=0):
     pad = "   " * indent
-    k = node.kind
-    if k == "Число":
-        print(f"{pad}Число[{node.value}]")
-    elif k == "Строка":
-        print(f"{pad}Строка[{node.value.replace(chr(10), chr(92) + 'n')}]")
-    elif k == "Имя":
-        print(f"{pad}Имя[{node.name}]")
-    elif k == "БинОп":
-        print(f"{pad}БинОп[{node.op}]")
-        dump(node.l, indent + 1)
-        dump(node.r, indent + 1)
-    elif k == "УнОп":
-        print(f"{pad}УнОп[{node.op}]")
-        dump(node.operand, indent + 1)
-    elif k == "Программа":
-        print(f"{pad}Программа[{node.name}]" if node.name else f"{pad}Программа")
-        for s in node.body:
-            dump(s, indent + 1)
-    elif k == "Объявл":
-        print(f"{pad}Объявл[{node.name} : {node.typ}]")
+    kind = node.kind
+
+    if kind == "Программа":
+        print(f"{pad}Программа[{node.name}]")
+        for child in node.body:
+            dump(child, indent + 1)
+    elif kind == "Объявл":
+        print(f"{pad}Объявл[{node.name}: {node.typ}]")
         if node.init is not None:
             dump(node.init, indent + 1)
-    elif k == "Присв":
+    elif kind == "Присв":
         print(f"{pad}Присв[{node.name} {node.op}]")
         dump(node.expr, indent + 1)
-    elif k == "Если":
+    elif kind == "Если":
         print(f"{pad}Если")
         dump(node.cond, indent + 1)
-        for s in node.then:
-            dump(s, indent + 1)
-        if node.els:
-            print(f"{pad}иначе")
-            for s in node.els:
-                dump(s, indent + 1)
-    elif k == "Пока":
+        print(f"{pad}   Тогда")
+        for child in node.then:
+            dump(child, indent + 2)
+        if node.els is not None:
+            print(f"{pad}   Иначе")
+            for child in node.els:
+                dump(child, indent + 2)
+    elif kind == "Пока":
         print(f"{pad}Пока")
         dump(node.cond, indent + 1)
-        for s in node.body:
-            dump(s, indent + 1)
-    elif k == "Печать":
+        for child in node.body:
+            dump(child, indent + 1)
+    elif kind == "Блок":
+        print(f"{pad}Блок")
+        for child in node.body:
+            dump(child, indent + 1)
+    elif kind == "Печать":
         print(f"{pad}Печать")
-        for a in node.args:
-            dump(a, indent + 1)
-    elif k == "Возврат":
+        for child in node.args:
+            dump(child, indent + 1)
+    elif kind == "Возврат":
         print(f"{pad}Возврат")
         if node.expr is not None:
             dump(node.expr, indent + 1)
-    elif k == "Блок":
-        print(f"{pad}Блок")
-        for s in node.body:
-            dump(s, indent + 1)
-    else:
-        print(f"{pad}{k}")
+    elif kind == "БинОп":
+        print(f"{pad}БинОп[{node.op}]")
+        dump(node.l, indent + 1)
+        dump(node.r, indent + 1)
+    elif kind == "УнОп":
+        print(f"{pad}УнОп[{node.op}]")
+        dump(node.operand, indent + 1)
+    elif kind == "Число":
+        print(f"{pad}Число[{node.value}]")
+    elif kind == "Строка":
+        print(f"{pad}Строка[{node.value}]")
+    elif kind == "Имя":
+        print(f"{pad}Имя[{node.name}]")
 
 
 def main():
-    path = sys.argv[1] if len(sys.argv) > 1 else "programm.bmstu"
+    argp = argparse.ArgumentParser(description="Парсер языка Бауманец")
+    argp.add_argument("source", nargs="?", default="tests/example.src")
+    args = argp.parse_args()
+
     try:
-        with open(path, encoding="utf-8") as f:
-            src = f.read()
-    except OSError as e:
-        print(f"не удалось открыть файл: {e}")
-        return 2
-    try:
-        toks = Lexer(src).tokenize()
-    except LexError as e:
-        print(e)
+        source = Path(args.source).read_text(encoding="utf-8")
+    except OSError as error:
+        print(f"Ошибка чтения файла: {error}")
         return 1
-    try:
-        tree = Parser(toks).parse_program()
-    except ParseError as e:
-        print(e)
+
+    tree, error = run(source)
+    if error is not None:
+        print(error)
         return 1
-    print("разбор завершён без ошибок")
+
     dump(tree)
     return 0
 
 
 if __name__ == "__main__":
-    sys.exit(main())
+    raise SystemExit(main())

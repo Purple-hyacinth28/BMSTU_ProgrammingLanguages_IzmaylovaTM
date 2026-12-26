@@ -1,224 +1,170 @@
-from tokens import Token
-KEYWORDS = {"если", "иначе", "пока", "возврат", "функция",
-            "истина", "ложь", "программа", "конец"}
-SINGLE = set("+-*/%=<>!(){}[],;.:&|")
-DOUBLE = {"==", "!=", "<=", ">=", "+=", "-=", "&&", "||", "++", ">>", "<<"}
-THREE = {">>>"}
-class Lexer:
-    def __init__(self, source: str):
-        self.src = source
-        self.pos = 0
-        # индекс текущего символа
-        self.line = 1
-        self.col = 1
-
-    def advance(self) -> str:
-        ch = self.src[self.pos]
-        self.pos += 1
-        if ch == "\n":
-            self.line += 1
-            self.col = 1
-        else:
-            self.col += 1
-        return ch
-
-    def peek(self, offset: int = 0) -> str:
-        i = self.pos + offset
-        return self.src[i] if i < len(self.src) else ""
-
-    def tokenize(self) -> list[Token]:
-        tokens = []
-        while self.pos < len(self.src):
-            ch = self.peek()
-            if ch.isspace():
-                self.advance()
-            elif ch == "/" and self.peek(1) == "/":
-                self.skip_line_comment()
-            elif ch == "/" and self.peek(1) == "*":
-                self.skip_block_comment()
-            elif ch.isdigit() or (ch == "." and self.peek(1).isdigit()):
-                tokens.append(self.read_number())
-            elif ch.isalpha() or ch == "_":
-                tokens.append(self.read_identifier())
-            elif ch == '"':
-                tokens.append(self.read_string())
-            elif ch in SINGLE:
-                tokens.append(self.read_operator())
-            else:
-                raise LexError(f"недопустимый символ {ch!r}",
-                               self.line, self.col)
-        tokens.append(Token("EOF", "", self.line, self.col))
-        return tokens
-
-    def read_operator(self) -> Token:
-        line, col = self.line, self.col
-        one = self.advance()
-        two = one + self.peek()
-        three = two + self.peek(1)
-        if three in THREE:
-            self.advance()
-            self.advance()
-            return Token("OP", three, line, col)
-        if two in DOUBLE:
-            self.advance()
-            return Token("OP", two, line, col)
-        return Token("OP", one, line, col)
-
-    def read_number(self) -> Token:
-        line, col, start = self.line, self.col, self.pos
-        if self.peek() == "0" and self.peek(1) in "xXbB":
-            prefix = self.advance() + self.advance()
-            digits = "0123456789abcdefABCDEF" \
-                if prefix.lower() == "0x" else "01"
-            if self.peek() not in digits:
-                raise LexError(f"ожидаются цифры после {prefix!r}", line, col)
-            while self.peek() in digits:
-                self.advance()
-        else:
-            while self.peek().isdigit():
-                self.advance()
-            if self.peek() == "." and self.peek(1).isdigit():
-                self.advance()
-                while self.peek().isdigit():
-                    self.advance()
-            if self.peek() in "eE":
-                self.advance()
-                if self.peek() in "+-":
-                    self.advance()
-                if not self.peek().isdigit():
-                    raise LexError("ожидаются цифры в экспоненте",
-                                   self.line, self.col)
-                while self.peek().isdigit():
-                    self.advance()
-        lexeme = self.src[start:self.pos]
-        kind = "FLOAT" if any(c in ".eE" for c in lexeme) else "INT"
-        return Token(kind, lexeme, line, col)
-
-    def read_identifier(self) -> Token:
-        line, col, start = self.line, self.col, self.pos
-        while self.peek().isalnum() or self.peek() == "_":
-            self.advance()
-        lexeme = self.src[start:self.pos]
-        kind = "KW" if lexeme in KEYWORDS else "ID"
-        return Token(kind, lexeme, line, col)
+# lexer.py — лексический анализатор языка «Бауманец»
+from tokens import KW, ID, INT, FLOAT, STR, OP, SEP, EOF, KEYWORDS
 
 
+class Token:
+    __slots__ = ("kind", "value", "line", "col")
 
-    def read_string(self) -> Token:
-        line, col = self.line, self.col
-        self.advance()
-        parts = []
-        escapes = {"n": "\n", "t": "\t", '"': '"', "\\": "\\"}
-        while True:
-            ch = self.peek()
-            if ch == "":
-                raise LexError("строка не закрыта до конца файла", line, col)
-            if ch == "\n":
-                raise LexError("перевод строки внутри литерала",
-                               self.line, self.col)
-            if ch == '"':
-                self.advance()
-                return Token("STR", "".join(parts), line, col)
-            if ch == "\\":
-                self.advance()
-                esc = self.peek()
-                if esc not in escapes:
-                    raise LexError(f"неизвестная escape-последовательность \\{esc}",
-                                   self.line, self.col)
-                parts.append(escapes[esc])
-                self.advance()
-            else:
-                parts.append(self.advance())
+    def __init__(self, kind, value, line, col):
+        self.kind, self.value, self.line, self.col = kind, value, line, col
 
-    def skip_line_comment(self):
-        while self.peek() not in ("", "\n"):
-            self.advance()
-
-    def skip_block_comment(self):
-        line, col = self.line, self.col
-        self.advance(); self.advance()
-        # символы /*
-        while self.peek() != "":
-            if self.peek() == "*" and self.peek(1) == "/":
-                self.advance(); self.advance()
-                return
-            self.advance()
-        raise LexError("незакрытый блочный комментарий", line, col)
-
+    def __repr__(self):
+        return f"{self.kind}:{self.value!r}@{self.line}:{self.col}"
 
 
 class LexError(Exception):
+    """Ошибка лексического анализа с координатами (строка, столбец)."""
+
     def __init__(self, msg, line, col):
         super().__init__(msg)
-        self.msg = msg
-        self.line = line
-        self.col = col
+        self.msg, self.line, self.col = msg, line, col
 
     def where(self):
         return f"[{self.line}:{self.col}]"
 
     def __str__(self):
         return f"LexError {self.where()}: {self.msg}"
-#все сделано до конца
 
 
+TWO_OPS = {"==", "!=", "<=", ">=", "&&", "||", "+=", "-="}
+SINGLES = set("+-*/%=<>!(){};:,")
+PUNCT = set(";:,{}")
 
 
+def tokenize(src):
+    toks, i, n = [], 0, len(src)
+    line, col = 1, 1
 
+    def adv(k=1):
+        nonlocal i, line, col
+        for _ in range(k):
+            if i < n and src[i] == "\n":
+                line += 1
+                col = 1
+            else:
+                col += 1
+            i += 1
 
+    while i < n:
+        c = src[i]
 
+        if c in " \t\r\n":
+            adv()
+            continue
 
+        if c == "#":
+            while i < n and src[i] != "\n":
+                adv()
+            continue
 
+        # Сначала проверяются двухсимвольные операторы.
+        if src[i:i+2] in TWO_OPS:
+            toks.append(Token(OP, src[i:i+2], line, col))
+            adv(2)
+            continue
 
+        if c in SINGLES:
+            toks.append(Token(SEP if c in PUNCT else OP, c, line, col))
+            adv()
+            continue
 
+        if c == '"':
+            sl, sc = line, col
+            adv()
+            buf = []
 
+            while i < n and src[i] != '"':
+                if src[i] == "\\":
+                    if i + 1 >= n:
+                        raise LexError("незакрытый строковый литерал", line, col)
+                    e = src[i+1]
+                    if e not in 'nt\\\\"':
+                        raise LexError(
+                            f"недопустимая escape-последовательность '\\\\{e}'",
+                            line, col
+                        )
+                    buf.append({"n": "\n", "t": "\t", "\\\\": "\\\\", '"': '"'}[e])
+                    adv(2)
+                    continue
 
+                if src[i] == "\n":
+                    raise LexError("перевод строки внутри строкового литерала", line, col)
 
+                buf.append(src[i])
+                adv()
 
+            if i >= n:
+                raise LexError("незакрытый строковый литерал", sl, sc)
 
+            adv()
+            toks.append(Token(STR, "".join(buf), sl, sc))
+            continue
 
+        if c.isdigit():
+            sl, sc = line, col
 
+            if c == "0" and i+1 < n and src[i+1] in "xX":
+                adv(2)
+                d0 = i
+                while i < n and src[i] in "0123456789abcdefABCDEF":
+                    adv()
+                if i == d0:
+                    raise LexError("ожидалась шестнадцатеричная цифра", line, col)
+                if i < n and (src[i].isalnum() or src[i] == "_"):
+                    raise LexError("недопустимый литерал", line, col)
+                toks.append(Token(INT, str(int(src[d0:i], 16)), sl, sc))
+                continue
 
+            if c == "0" and i+1 < n and src[i+1] in "bB":
+                adv(2)
+                d0 = i
+                while i < n and src[i] in "01":
+                    adv()
+                if i == d0:
+                    raise LexError("ожидалась двоичная цифра", line, col)
+                if i < n and (src[i].isalnum() or src[i] == "_"):
+                    raise LexError("недопустимый литерал", line, col)
+                toks.append(Token(INT, str(int(src[d0:i], 2)), sl, sc))
+                continue
 
+            d0 = i
+            while i < n and src[i].isdigit():
+                adv()
 
+            isfloat = False
+            if i+1 < n and src[i] == "." and src[i+1].isdigit():
+                isfloat = True
+                adv()
+                while i < n and src[i].isdigit():
+                    adv()
 
+            if i < n and src[i] in "eE":
+                j = i + 1
+                if j < n and (
+                    src[j].isdigit()
+                    or (src[j] in "+-" and j+1 < n and src[j+1].isdigit())
+                ):
+                    isfloat = True
+                    adv()
+                    if i < n and src[i] in "+-":
+                        adv()
+                    while i < n and src[i].isdigit():
+                        adv()
 
+            # Как и в методичке: 123abc превращается в INT и ID.
+            toks.append(Token(FLOAT if isfloat else INT, src[d0:i], sl, sc))
+            continue
 
+        if c.isalpha() or c == "_":
+            s0 = i
+            sl, sc = line, col
+            while i < n and (src[i].isalnum() or src[i] == "_"):
+                adv()
+            word = src[s0:i]
+            toks.append(Token(KW if word in KEYWORDS else ID, word, sl, sc))
+            continue
 
+        raise LexError(f"неизвестный символ '{c}'", line, col)
 
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
+    toks.append(Token(EOF, "", line, col))
+    return toks
